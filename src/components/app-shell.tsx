@@ -89,6 +89,7 @@ const ADMIN_GROUPS = [
   {
     label: 'Audit administration',
     items: [
+      { href: '/app/osh-audit', label: 'Workplace OSH audit', icon: ClipboardCheck },
       { href: '/app/admin/audits', label: 'Audit submissions', icon: ClipboardCheck },
       { href: '/app/admin/users', label: 'User accounts', icon: UserRoundCog },
       { href: '/app/admin/organisations', label: 'Clients & branches', icon: Building2 },
@@ -124,7 +125,7 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const admin = isAdmin(user);
-  const workspaceUser = isClientAccount(user) || isInternalStaff(user) || user.role === 'super_admin';
+  const workspaceUser = isAdmin(user) || isClientAccount(user) || isInternalStaff(user);
   const groups = user.localAuthBypass ? LOCAL_PREVIEW_GROUPS : user.role === 'super_admin' ? SUPER_ADMIN_GROUPS : admin ? ADMIN_GROUPS : GROUPS;
   const feature = featureForPath(pathname);
   const auditPage = pathname === '/app/osh-audit' ||

@@ -29,6 +29,9 @@ model User {
   branch             Branch?                  @relation(fields: [branchId], references: [id], onDelete: SetNull)
   auditSubmission    AuditSubmission[]
   signedAudits       AuditSubmission[]        @relation("ClientAuditSignatures")
+  clientOshAudits    ClientOshAuditSubmission[] @relation("ClientOshAuditOwner")
+  signedClientOshAudits ClientOshAuditSubmission[] @relation("ClientOshAuditSignatures")
+  clientOshAuditVersions ClientOshAuditVersion[]
   fireSafetyAudits   FireSafetyAudit[]
   auditVersions      AuditSubmissionVersion[]
   authSessions       AuthSession[]
@@ -79,6 +82,7 @@ model Organisation {
   branches    Branch[]
   assignments ClientAssignment[]
   submissions AuditSubmission[]
+  clientOshAudits ClientOshAuditSubmission[]
   fireSafetyAudits FireSafetyAudit[]
 }
 
@@ -97,6 +101,7 @@ model Branch {
   users          User[]
   assignments    ClientAssignment[]
   submissions    AuditSubmission[]
+  clientOshAudits ClientOshAuditSubmission[]
   incidents      Incident[]
   risks          RiskAssessment[]
   jsas           Jsa[]
@@ -196,6 +201,54 @@ model AuditSubmissionVersion {
   @@unique([submissionId, version])
 }
 
+model ClientOshAuditSubmission {
+  id                        String                   @id @default(cuid())
+  reference                 String                   @unique
+  userId                    String
+  user                      User                     @relation("ClientOshAuditOwner", fields: [userId], references: [id], onDelete: Cascade)
+  organisationId            String
+  organisation              Organisation             @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  branchId                  String
+  branch                    Branch                   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  status                    String                   @default("draft")
+  responses                 String                   @default("{}")
+  findings                  String                   @default("{}")
+  cycleYear                 String
+  clientSignerId            String?
+  clientSigner              User?                    @relation("ClientOshAuditSignatures", fields: [clientSignerId], references: [id], onDelete: SetNull)
+  clientSignerName          String?
+  clientSignerRole          String?
+  clientAttestedAt          DateTime?
+  clientDeclaration        Boolean                  @default(false)
+  signatureData             Bytes?
+  signatureMimeType         String?
+  signatureName             String?
+  version                   Int                      @default(0)
+  submittedAt               DateTime?
+  reviewedAt                DateTime?
+  createdAt                 DateTime                 @default(now())
+  updatedAt                 DateTime                 @updatedAt
+  versions                  ClientOshAuditVersion[]
+
+  @@unique([branchId, cycleYear])
+  @@index([organisationId, branchId, status])
+  @@index([userId, updatedAt])
+}
+
+model ClientOshAuditVersion {
+  id           String                  @id @default(cuid())
+  submissionId String
+  submission   ClientOshAuditSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  version      Int
+  actorId      String
+  actor        User                    @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  action       String
+  snapshot     String
+  createdAt    DateTime                @default(now())
+
+  @@unique([submissionId, version])
+}
+
 model FireSafetyAudit {
   id                 String        @id @default(cuid())
   userId             String
@@ -209,6 +262,8 @@ model FireSafetyAudit {
   workersData        String        @default("{}")
   checklistAnswers   String        @default("{}")
   furtherInformation String        @default("{}")
+  status             String        @default("draft")
+  submittedAt        DateTime?
   version            Int           @default(0)
   createdAt          DateTime      @default(now())
   updatedAt          DateTime      @updatedAt

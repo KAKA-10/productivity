@@ -10,7 +10,7 @@ import {
   type AuditResponses,
 } from '@/lib/audit-template';
 import { nextRef } from '@/lib/utils';
-import { canEditWorkspace, canSignClientAudit } from '@/lib/roles';
+import { canAccessInternalAudit } from '@/lib/roles';
 import { resolveWorkspaceBranch } from '@/lib/workspace-access';
 import { getLocalPreviewOshAudit, saveLocalPreviewOshAudit } from '@/lib/local-preview';
 
@@ -35,12 +35,7 @@ async function getSelectedSubmission(request: Request, session: NonNullable<Awai
 export async function GET(request: Request) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!canEditWorkspace(session)) return NextResponse.json({ error: 'Workplace or assigned staff access required' }, { status: 403 });
-  if (session.role.startsWith('client_') || session.role === 'workplace_admin') {
-    if (!session.auditAccess) {
-      return NextResponse.json({ error: 'Complete your audit registration payment to access this questionnaire.' }, { status: 402 });
-    }
-  }
+  if (!canAccessInternalAudit(session)) return NextResponse.json({ error: 'Productivity administrator or assigned staff access required' }, { status: 403 });
   if (session.localAuthBypass) {
     return NextResponse.json(getLocalPreviewOshAudit(), { headers: { 'Cache-Control': 'private, no-store' } });
   }
@@ -104,8 +99,8 @@ export async function GET(request: Request) {
     progress: getAuditProgress(responses),
     categories: [...new Set(AUDIT_SECTIONS.map((section) => section.category))],
     branch: { id: branch.id, name: branch.name, organisation: branch.organisation },
-    canSign: canSignClientAudit(session),
-    signingUserName: canSignClientAudit(session) ? session.fullName : null,
+    canSign: canAccessInternalAudit(session),
+    signingUserName: session.fullName,
     clientSignerName: submission.clientSignerName,
     clientAttestedAt: submission.clientAttestedAt,
     clientDeclaration: submission.clientDeclaration,
@@ -116,10 +111,7 @@ export async function GET(request: Request) {
 export async function PATCH(request: Request) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!canEditWorkspace(session)) return NextResponse.json({ error: 'Workplace or assigned staff access required' }, { status: 403 });
-  if ((session.role === 'client_super_admin' || session.role === 'workplace_admin') && !session.auditAccess) {
-    return NextResponse.json({ error: 'Complete your audit registration payment to access this questionnaire.' }, { status: 402 });
-  }
+  if (!canAccessInternalAudit(session)) return NextResponse.json({ error: 'Productivity administrator or assigned staff access required' }, { status: 403 });
 
   const body: unknown = await request.json().catch(() => null);
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -199,12 +191,7 @@ export async function POST(request: Request) {
   if (session.localAuthBypass) {
     return NextResponse.json({ error: 'Audit submission is disabled in local preview mode.' }, { status: 501 });
   }
-  if (!canSignClientAudit(session)) {
-    return NextResponse.json({ error: 'Only an authorised client account can sign and submit this audit.' }, { status: 403 });
-  }
-  if (!session.auditAccess) {
-    return NextResponse.json({ error: 'Complete your audit registration payment before submitting.' }, { status: 402 });
-  }
+  if (!canAccessInternalAudit(session)) return NextResponse.json({ error: 'Productivity administrator or assigned staff access required' }, { status: 403 });
 
   const body: unknown = await request.json().catch(() => null);
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -216,7 +203,7 @@ export async function POST(request: Request) {
   const signatureEvidenceId = typeof input.signatureEvidenceId === 'string' ? input.signatureEvidenceId : '';
   if (!declaration) return NextResponse.json({ error: 'Confirm the declaration before signing.' }, { status: 400 });
   if (signerName.toLocaleLowerCase() !== session.fullName.trim().toLocaleLowerCase()) {
-    return NextResponse.json({ error: 'Enter the name on your client account to confirm your identity.' }, { status: 400 });
+    return NextResponse.json({ error: 'Enter the name on your staff account to confirm your identity.' }, { status: 400 });
   }
 
   const branch = await resolveWorkspaceBranch(session, request.headers.get('x-todomu-branch'));

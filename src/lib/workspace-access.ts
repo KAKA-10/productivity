@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import type { SessionUser } from '@/lib/session';
-import { isClientAccount, isInternalStaff, isSuperAdmin } from '@/lib/roles';
+import { isAdmin, isClientAccount, isInternalStaff } from '@/lib/roles';
 
 export type WorkspaceBranch = {
   id: string;
@@ -36,7 +36,7 @@ function toWorkspaceBranch(branch: {
 }
 
 export async function getAccessibleBranches(session: SessionUser): Promise<WorkspaceBranch[]> {
-  if (isSuperAdmin(session)) {
+  if (isAdmin(session)) {
     const branches = await prisma.branch.findMany({
       where: { status: 'active', organisation: { status: 'active' } },
       include: { organisation: { select: { name: true } } },

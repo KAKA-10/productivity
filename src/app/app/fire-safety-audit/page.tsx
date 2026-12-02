@@ -26,6 +26,9 @@ type FireAuditRecord = {
   cycleYear: string;
   version: number;
   updatedAt: string;
+  status: string;
+  submittedAt: string | null;
+  canSubmit: boolean;
   data: FireSafetyAuditData;
   progress: { completed: number; total: number; percent: number };
   branch: { id: string; name: string; organisation: string };
@@ -56,6 +59,7 @@ export default function FireSafetyAuditPage() {
   const [expandedNarration, setExpandedNarration] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [saveMessage, setSaveMessage] = useState('All changes saved');
   const [error, setError] = useState('');
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
@@ -84,6 +88,7 @@ export default function FireSafetyAuditPage() {
   const activeStepIndex = STEPS.findIndex((step) => step.id === activeStep.id);
 
   const save = useCallback(async (snapshot: FireSafetyAuditData) => {
+    if (record?.status === 'submitted') throw new Error('Submitted fire audits are locked.');
     const revision = ++saveRevision.current;
     setSaving(true);
     setSaveMessage('Saving changes…');
@@ -108,17 +113,18 @@ export default function FireSafetyAuditPage() {
       }
       throw reason;
     }
-  }, []);
+  }, [record?.status]);
 
   useEffect(() => {
-    if (!record || !data || loading) return;
+    if (!record || record.status !== 'draft' || !data || loading) return;
     const timeout = window.setTimeout(() => {
       void save(data).catch(() => undefined);
     }, 700);
     return () => window.clearTimeout(timeout);
-  }, [record?.id, data, loading, save]);
+  }, [record?.id, record?.status, data, loading, save]);
 
   const updateGroup = (group: keyof FireSafetyAuditData, key: string, value: string) => {
+    if (record?.status === 'submitted') return;
     setData((current) => current ? {
       ...current,
       [group]: { ...current[group], [key]: value },
@@ -126,6 +132,7 @@ export default function FireSafetyAuditPage() {
   };
 
   const updateChecklist = (key: string, patch: Partial<FireAnswer>) => {
+    if (record?.status === 'submitted') return;
     setData((current) => current ? {
       ...current,
       checklistAnswers: {
@@ -142,11 +149,13 @@ export default function FireSafetyAuditPage() {
   const downloadAudit = async () => {
     if (!record || !data) return;
     try {
-      await save(data);
+      if (record.status === 'draft') await save(data);
       const lines = [
         `Organisation: ${record.branch.organisation}`,
         `Branch: ${record.branch.name}`,
         `Audit cycle: ${record.cycleYear}`,
+        `Status: ${record.status}`,
+        `Submitted: ${record.submittedAt ? new Date(record.submittedAt).toLocaleString() : 'Not submitted'}`,
         `Progress: ${progress.completed}/${progress.total} (${progress.percent}%)`,
         `Last updated: ${new Date(record.updatedAt).toLocaleString()}`,
         '',
@@ -182,6 +191,27 @@ export default function FireSafetyAuditPage() {
     }
   };
 
+  const submitAudit = async () => {
+    if (!record || !data || !record.canSubmit || record.status !== 'draft') return;
+    if (progress.completed !== progress.total) {
+      toast.error(`Complete all ${progress.total} checklist questions before submitting.`);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await save(data);
+      const result = await strictApi<{ status: string; submittedAt: string; version: number }>('/api/fire-safety-audit', {
+        method: 'POST',
+      });
+      setRecord((current) => current ? { ...current, status: result.status, submittedAt: result.submittedAt, version: result.version } : current);
+      toast.success('Fire safety audit submitted.');
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : 'Unable to submit the fire safety audit.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const renderSimpleFields = (
     fields: readonly { key: string; label: string; type: string }[],
     group: 'employerDetails' | 'workersData' | 'furtherInformation',
@@ -200,6 +230,7 @@ export default function FireSafetyAuditPage() {
               <Textarea
                 maxLength={4000}
                 value={values[field.key] ?? ''}
+                disabled={record?.status === 'submitted'}
                 onChange={(event) => updateGroup(group, field.key, event.target.value)}
                 className="min-h-24"
               />
@@ -210,6 +241,7 @@ export default function FireSafetyAuditPage() {
                 step={field.type === 'number' ? '1' : undefined}
                 maxLength={field.type === 'number' || field.type === 'date' ? undefined : 500}
                 value={values[field.key] ?? ''}
+                disabled={record?.status === 'submitted'}
                 onChange={(event) => updateGroup(group, field.key, event.target.value)}
               />
             )}
@@ -254,12 +286,20 @@ export default function FireSafetyAuditPage() {
         description="A dedicated fire audit, separate from the annual OSH questionnaire. Your responses save automatically as you work."
         actions={record && data ? (
           <>
-            <Button
-              variant="secondary"
-              onClick={() => void save(data).then(() => toast.success('Fire safety audit saved')).catch((reason: unknown) => toast.error(reason instanceof Error ? reason.message : 'Unable to save the audit.'))}
-            >
-              <Save className="h-4 w-4" /> Save now
-            </Button>
+            {record.status === 'draft' ? (
+              <Button
+                variant="secondary"
+                disabled={saving || submitting}
+                onClick={() => void save(data).then(() => toast.success('Fire safety audit saved')).catch((reason: unknown) => toast.error(reason instanceof Error ? reason.message : 'Unable to save the audit.'))}
+              >
+                <Save className="h-4 w-4" /> Save now
+              </Button>
+            ) : null}
+            {record.canSubmit && record.status === 'draft' ? (
+              <Button disabled={submitting || saving || progress.completed !== progress.total} onClick={() => void submitAudit()}>
+                {submitting ? 'Submitting…' : 'Submit fire audit'}
+              </Button>
+            ) : null}
             <Button variant="secondary" disabled={saving} onClick={() => void downloadAudit()}>
               <Download className="h-4 w-4" /> Download PDF
             </Button>
@@ -283,6 +323,11 @@ export default function FireSafetyAuditPage() {
                 <div>
                   <p className="font-mono text-xs text-slate-400">Fire safety audit · {record.cycleYear}</p>
                   <h2 className="mt-1 font-bold text-ink">{record.branch.organisation} · {record.branch.name}</h2>
+                  <p className="mt-1 text-xs font-semibold text-slate-600">
+                    {record.status === 'submitted'
+                      ? `Submitted${record.submittedAt ? ` on ${new Date(record.submittedAt).toLocaleString()}` : ''} · read only`
+                      : 'Draft · changes save automatically'}
+                  </p>
                   <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
                     {saving ? <Clock3 className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5 text-forest-700" />}
                     {saveMessage}
@@ -391,6 +436,7 @@ export default function FireSafetyAuditPage() {
                           step={field.type === 'number' ? '1' : undefined}
                           maxLength={field.type === 'number' || field.type === 'date' ? undefined : 500}
                           value={data.workersData[field.key] ?? ''}
+                          disabled={record.status === 'submitted'}
                           onChange={(event) => updateGroup('workersData', field.key, event.target.value)}
                         />
                       </Field>
@@ -425,6 +471,7 @@ export default function FireSafetyAuditPage() {
                                       value={choice.value}
                                       required
                                       checked={checked}
+                                      disabled={record.status === 'submitted'}
                                       onChange={() => updateChecklist(question.key, { choice: choice.value })}
                                     />
                                     <span className={`flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition peer-focus-visible:ring-4 peer-focus-visible:ring-orange-100 ${checked ? choice.value === 'no' ? 'border-clay-300 bg-clay-50 text-clay-700' : 'border-forest-300 bg-forest-50 text-forest-800' : 'border-slate-200 bg-white text-slate-600 hover:border-orange-200 hover:bg-orange-50/50'}`}>
@@ -443,6 +490,7 @@ export default function FireSafetyAuditPage() {
                                   maxLength={4000}
                                   placeholder="Add observations, context or the location of the issue."
                                   value={answer.narration}
+                                  disabled={record.status === 'submitted'}
                                   onChange={(event) => updateChecklist(question.key, { narration: event.target.value })}
                                   className="min-h-20"
                                 />
@@ -450,6 +498,7 @@ export default function FireSafetyAuditPage() {
                             ) : (
                               <button
                                 type="button"
+                                disabled={record.status === 'submitted'}
                                 onClick={() => setExpandedNarration((current) => ({ ...current, [question.key]: true }))}
                                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 transition hover:text-forest-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-forest-100"
                               >
@@ -476,6 +525,7 @@ export default function FireSafetyAuditPage() {
                       <Field key={field.key} label={field.label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                         <Select
                           value={data.furtherInformation[field.key] ?? ''}
+                          disabled={record.status === 'submitted'}
                           onChange={(event) => updateGroup('furtherInformation', field.key, event.target.value)}
                         >
                           <option value="">Choose priority…</option>

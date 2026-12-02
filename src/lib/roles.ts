@@ -28,6 +28,10 @@ export function isClientAccount(user: SessionUser | null | undefined) {
   return user?.role === 'client_super_admin' || user?.role === 'workplace_admin';
 }
 
+export function canAccessInternalAudit(user: SessionUser | null | undefined) {
+  return isAdmin(user) || isInternalStaff(user);
+}
+
 export function canEditWorkspace(user: SessionUser | null | undefined) {
   return isInternalStaff(user) || isClientAccount(user);
 }

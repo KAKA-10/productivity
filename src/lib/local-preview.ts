@@ -1,4 +1,5 @@
 import { AUDIT_SECTIONS, getAuditProgress, type AuditResponse, type AuditResponses } from '@/lib/audit-template';
+import { createClientOshResponses, getClientOshProgress, type ClientOshResponses } from '@/lib/client-osh-audit';
 import { FEATURE_PRODUCTS } from '@/lib/commerce-catalog';
 import {
   createFireSafetyAuditDefaults,
@@ -34,9 +35,16 @@ type LocalOshAuditState = {
   updatedAt: string;
 };
 
+type LocalClientOshAuditState = {
+  responses: ClientOshResponses;
+  version: number;
+  updatedAt: string;
+};
+
 type LocalPreviewState = {
   fireAudit: LocalFireAuditState;
   oshAudit: LocalOshAuditState;
+  clientOshAudit: LocalClientOshAuditState;
 };
 
 type LocalPreviewGlobal = typeof globalThis & {
@@ -45,7 +53,7 @@ type LocalPreviewGlobal = typeof globalThis & {
 
 function getPreviewState() {
   const global = globalThis as LocalPreviewGlobal;
-  global.__todomuLocalPreviewState ??= {
+  const state = global.__todomuLocalPreviewState ??= {
     fireAudit: {
       data: createFireSafetyAuditDefaults(localBranchDetails),
       version: 0,
@@ -56,8 +64,18 @@ function getPreviewState() {
       version: 0,
       updatedAt: new Date().toISOString(),
     },
+    clientOshAudit: {
+      responses: createClientOshResponses(),
+      version: 0,
+      updatedAt: new Date().toISOString(),
+    },
   };
-  return global.__todomuLocalPreviewState;
+  state.clientOshAudit ??= {
+    responses: createClientOshResponses(),
+    version: 0,
+    updatedAt: new Date().toISOString(),
+  };
+  return state;
 }
 
 export function createLocalPreviewSession(): SessionUser {
@@ -139,6 +157,41 @@ export function getLocalPreviewOshAudit() {
 
 export function saveLocalPreviewOshAudit(responses: AuditResponses) {
   const state = getPreviewState().oshAudit;
+  state.responses = responses;
+  state.version += 1;
+  state.updatedAt = new Date().toISOString();
+  return { version: state.version, updatedAt: state.updatedAt };
+}
+
+export function getLocalPreviewClientOshAudit() {
+  const state = getPreviewState().clientOshAudit;
+  return {
+    id: 'local-preview-client-osh-audit',
+    reference: 'LOCAL-PREVIEW-CLIENT-OSH',
+    status: 'draft',
+    version: state.version,
+    cycleYear: String(new Date().getFullYear()),
+    submittedAt: null,
+    updatedAt: state.updatedAt,
+    responses: state.responses,
+    findings: {},
+    progress: getClientOshProgress(state.responses),
+    branch: {
+      id: LOCAL_PREVIEW_BRANCH.id,
+      name: LOCAL_PREVIEW_BRANCH.name,
+      organisation: LOCAL_PREVIEW_BRANCH.organisation,
+    },
+    signingUserName: 'Local Preview User',
+    clientSignerName: null,
+    clientAttestedAt: null,
+    clientDeclaration: false,
+    signatureName: null,
+    localPreview: true,
+  };
+}
+
+export function saveLocalPreviewClientOshAudit(responses: ClientOshResponses) {
+  const state = getPreviewState().clientOshAudit;
   state.responses = responses;
   state.version += 1;
   state.updatedAt = new Date().toISOString();

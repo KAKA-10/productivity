@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getSession } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { canReviewAudits, isClientAccount } from '@/lib/roles';
+import { canAccessInternalAudit, canReviewAudits } from '@/lib/roles';
 import { getAccessibleBranches } from '@/lib/workspace-access';
 
 export const runtime = 'nodejs';
@@ -17,8 +17,8 @@ export async function GET(
   if (session.localAuthBypass) {
     return NextResponse.json({ error: 'Evidence files are unavailable in local preview mode.' }, { status: 404 });
   }
-  if (isClientAccount(session) && !session.auditAccess) {
-    return NextResponse.json({ error: 'Complete your audit registration payment to access audit evidence.' }, { status: 402 });
+  if (!canReviewAudits(session) && !canAccessInternalAudit(session)) {
+    return NextResponse.json({ error: 'Productivity administrator or assigned staff access required' }, { status: 403 });
   }
 
   const { id } = await context.params;

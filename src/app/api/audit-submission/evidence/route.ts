@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { getSession } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { AUDIT_SECTIONS } from '@/lib/audit-template';
-import { canEditWorkspace, canSignClientAudit } from '@/lib/roles';
+import { canAccessInternalAudit } from '@/lib/roles';
 import { resolveWorkspaceBranch } from '@/lib/workspace-access';
 
 export const runtime = 'nodejs';
@@ -25,10 +25,7 @@ export async function POST(request: Request) {
   if (session.localAuthBypass) {
     return NextResponse.json({ error: 'Evidence uploads are disabled in local preview mode.' }, { status: 501 });
   }
-  if (!canEditWorkspace(session)) return NextResponse.json({ error: 'Workplace or assigned staff access required' }, { status: 403 });
-  if (canSignClientAudit(session) && !session.auditAccess) {
-    return NextResponse.json({ error: 'Complete your audit registration payment to upload audit evidence.' }, { status: 402 });
-  }
+  if (!canAccessInternalAudit(session)) return NextResponse.json({ error: 'Productivity administrator or assigned staff access required' }, { status: 403 });
 
   const form = await request.formData();
   const sectionId = form.get('sectionId');
@@ -56,8 +53,8 @@ export async function POST(request: Request) {
   if (!validEvidenceField) {
     return NextResponse.json({ error: 'Choose an evidence field from the selected audit section' }, { status: 400 });
   }
-  if (kind === 'signature' && (!canSignClientAudit(session) || sectionId !== 'client-signoff')) {
-    return NextResponse.json({ error: 'Only a client account can upload a client signature.' }, { status: 403 });
+  if (kind === 'signature' && sectionId !== 'client-signoff') {
+    return NextResponse.json({ error: 'Choose the audit sign-off section for a signature.' }, { status: 400 });
   }
   if (kind === 'supporting' && !validSection) {
     return NextResponse.json({ error: 'Choose a valid audit section' }, { status: 400 });

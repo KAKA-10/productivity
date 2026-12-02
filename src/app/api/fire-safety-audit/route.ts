@@ -6,6 +6,7 @@ import {
   createFireSafetyAuditDefaults,
   getFireSafetyAuditProgress,
   validateFireSafetyAuditData,
+  type FireAnswer,
   type FireSafetyAuditData,
 } from '@/lib/fire-safety-audit';
 import { resolveWorkspaceBranch } from '@/lib/workspace-access';
@@ -64,7 +65,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Complete your audit registration payment to access this questionnaire.' }, { status: 402 });
   }
   if (session.localAuthBypass) {
-    return NextResponse.json(getLocalPreviewFireAudit(), { headers: { 'Cache-Control': 'private, no-store' } });
+    return NextResponse.json({ ...getLocalPreviewFireAudit(), status: 'draft', submittedAt: null, canSubmit: false }, { headers: { 'Cache-Control': 'private, no-store' } });
   }
 
   const { branch, audit } = await getSelectedAudit(request, session);
@@ -82,6 +83,9 @@ export async function GET(request: Request) {
     cycleYear: audit.cycleYear,
     version: audit.version,
     updatedAt: audit.updatedAt,
+    status: audit.status,
+    submittedAt: audit.submittedAt,
+    canSubmit: isClientAccount(session),
     data,
     progress: getFireSafetyAuditProgress(data.checklistAnswers),
     branch: { id: branch.id, name: branch.name, organisation: branch.organisation },
@@ -117,6 +121,9 @@ export async function PATCH(request: Request) {
   const { branch, audit } = await getSelectedAudit(request, session);
   if (!branch) return NextResponse.json({ error: 'Choose an assigned client branch before saving.' }, { status: 400 });
   if (!audit) return NextResponse.json({ error: 'Fire safety audit could not be found.' }, { status: 404 });
+  if (audit.status === 'submitted') {
+    return NextResponse.json({ error: 'Submitted fire audits are locked.' }, { status: 409 });
+  }
   const updated = await prisma.fireSafetyAudit.update({
     where: { id: audit.id, branchId: branch.id },
     data: { ...encoded, version: { increment: 1 } },
@@ -127,5 +134,37 @@ export async function PATCH(request: Request) {
     version: updated.version,
     updatedAt: updated.updatedAt,
     progress: getFireSafetyAuditProgress(validation.data.checklistAnswers),
+  });
+}
+
+export async function POST(request: Request) {
+  const session = await getSession();
+  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!isClientAccount(session)) return NextResponse.json({ error: 'Only a client account can submit this audit.' }, { status: 403 });
+  if (!hasAuditAccess(session)) {
+    return NextResponse.json({ error: 'Complete your audit registration payment before submitting.' }, { status: 402 });
+  }
+  if (session.localAuthBypass) {
+    return NextResponse.json({ error: 'Audit submission is disabled in local preview mode.' }, { status: 501 });
+  }
+
+  const { branch, audit } = await getSelectedAudit(request, session);
+  if (!branch) return NextResponse.json({ error: 'Choose an authorised client branch before submitting.' }, { status: 400 });
+  if (!audit) return NextResponse.json({ error: 'Fire safety audit could not be found.' }, { status: 404 });
+  if (audit.status === 'submitted') {
+    return NextResponse.json({ error: 'This fire audit has already been submitted.' }, { status: 409 });
+  }
+  const progress = getFireSafetyAuditProgress(parseJson<Record<string, FireAnswer>>(audit.checklistAnswers));
+  if (progress.completed !== progress.total) {
+    return NextResponse.json({ error: `Complete all ${progress.total} checklist questions before submitting (${progress.total - progress.completed} remaining).` }, { status: 400 });
+  }
+  const updated = await prisma.fireSafetyAudit.update({
+    where: { id: audit.id, branchId: branch.id },
+    data: { status: 'submitted', submittedAt: new Date(), version: { increment: 1 } },
+  });
+  return NextResponse.json({
+    status: updated.status,
+    submittedAt: updated.submittedAt,
+    version: updated.version,
   });
 }
